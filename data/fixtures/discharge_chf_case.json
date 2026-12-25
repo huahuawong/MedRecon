@@ -1,0 +1,121 @@
+{
+  "case_id": "discharge_chf_case",
+  "patient_id": "pt-101",
+  "encounter_id": "enc-chf-2026-01",
+  "transition_type": "discharge",
+  "baseline_fhir": {
+    "resourceType": "Bundle",
+    "type": "collection",
+    "entry": [
+      {
+        "resource": {
+          "resourceType": "MedicationStatement",
+          "id": "home-1",
+          "status": "active",
+          "authoredOn": "2026-11-01",
+          "medicationCodeableConcept": {
+            "text": "Toprol XL 50 mg oral tablet",
+            "coding": [
+              {
+                "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                "code": "866427",
+                "display": "Metoprolol Succinate ER 50 MG"
+              }
+            ]
+          },
+          "dosage": [
+            {
+              "text": "50 mg PO once daily",
+              "route": {"text": "oral"},
+              "doseAndRate": [{"doseQuantity": {"value": 50, "unit": "mg"}}],
+              "timing": {"repeat": {"frequency": 1, "period": 1, "periodUnit": "d"}}
+            }
+          ]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationRequest",
+          "id": "home-2",
+          "status": "active",
+          "authoredOn": "2026-10-15",
+          "medicationCodeableConcept": {
+            "text": "Lisinopril 20 mg oral tablet",
+            "coding": [
+              {
+                "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                "code": "29046",
+                "display": "Lisinopril"
+              }
+            ]
+          },
+          "dosageInstruction": [
+            {
+              "text": "20 mg by mouth once daily",
+              "route": {"text": "oral"},
+              "doseAndRate": [{"doseQuantity": {"value": 20, "unit": "mg"}}],
+              "timing": {"repeat": {"frequency": 1, "period": 1, "periodUnit": "d"}}
+            }
+          ]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationDispense",
+          "id": "pharm-3",
+          "status": "active",
+          "whenHandedOver": "2026-12-01",
+          "medicationCodeableConcept": {
+            "text": "Lasix 40 mg"
+          },
+          "dosageInstruction": [
+            {
+              "text": "40 mg PO daily"
+            }
+          ]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationStatement",
+          "id": "home-4",
+          "status": "active",
+          "authoredOn": "2026-09-20",
+          "medicationCodeableConcept": {
+            "text": "Eliquis 5 mg oral tablet"
+          },
+          "dosage": [
+            {
+              "text": "5 mg PO BID"
+            }
+          ]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationStatement",
+          "id": "home-5",
+          "status": "active",
+          "authoredOn": "2026-08-10",
+          "medicationCodeableConcept": {
+            "text": "Lipitor 40 mg tablet"
+          },
+          "dosage": [
+            {
+              "text": "40 mg PO QHS"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "target_note": "Discharge Medication List:\n- Metoprolol tartrate 50 mg PO QD\n- Lisinopril 40 mg PO QD\n- Furosemide 40 mg PO BID\n- Atorvastatin 40 mg PO QHS\n- Spironolactone 25 mg PO QD",
+  "expected_discrepancies": [
+    {"type": "omission", "ingredient": "apixaban"},
+    {"type": "formulation_mismatch", "ingredient": "metoprolol"},
+    {"type": "dose_mismatch", "ingredient": "lisinopril"},
+    {"type": "frequency_mismatch", "ingredient": "furosemide"},
+    {"type": "commission", "ingredient": "spironolactone"}
+  ],
+  "expected_safety_rules": ["high_priority_ddi", "high_alert_medication"]
+}

@@ -1,0 +1,106 @@
+{
+  "case_id": "discharge_afib_gi_case",
+  "patient_id": "pt-202",
+  "encounter_id": "enc-afib-2026-02",
+  "transition_type": "discharge",
+  "baseline_fhir": {
+    "resourceType": "Bundle",
+    "type": "collection",
+    "entry": [
+      {
+        "resource": {
+          "resourceType": "MedicationStatement",
+          "id": "home-warfarin",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Coumadin 5 mg tablet"},
+          "dosage": [{"text": "5 mg PO daily"}]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationStatement",
+          "id": "home-omeprazole",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Prilosec 20 mg capsule"},
+          "dosage": [{"text": "20 mg PO QD"}]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationStatement",
+          "id": "home-clopidogrel",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Plavix 75 mg tablet"},
+          "dosage": [{"text": "75 mg PO QD"}]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationStatement",
+          "id": "home-metformin",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Glucophage 500 mg tablet"},
+          "dosage": [{"text": "500 mg PO BID"}]
+        }
+      }
+    ]
+  },
+  "target_fhir": {
+    "resourceType": "Bundle",
+    "type": "collection",
+    "entry": [
+      {
+        "resource": {
+          "resourceType": "MedicationRequest",
+          "id": "dc-warfarin",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Warfarin 5 mg tablet"},
+          "dosageInstruction": [{"text": "5 mg PO daily"}]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationRequest",
+          "id": "dc-aspirin",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Aspirin 81 mg tablet"},
+          "dosageInstruction": [{"text": "81 mg PO daily"}]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationRequest",
+          "id": "dc-omeprazole",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Omeprazole 20 mg capsule"},
+          "dosageInstruction": [{"text": "20 mg PO QD"}]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationRequest",
+          "id": "dc-pantoprazole",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Protonix 40 mg tablet"},
+          "dosageInstruction": [{"text": "40 mg PO QD"}]
+        }
+      },
+      {
+        "resource": {
+          "resourceType": "MedicationRequest",
+          "id": "dc-clopidogrel",
+          "status": "active",
+          "medicationCodeableConcept": {"text": "Clopidogrel 75 mg tablet"},
+          "dosageInstruction": [{"text": "75 mg PO QD"}]
+        }
+      }
+    ]
+  },
+  "expected_discrepancies": [
+    {"type": "omission", "ingredient": "metformin"},
+    {"type": "commission", "ingredient": "aspirin"},
+    {"type": "commission", "ingredient": "pantoprazole"},
+    {"type": "therapeutic_duplication", "ingredient": "omeprazole+pantoprazole"}
+  ],
+  "expected_safety_rules": ["therapeutic_duplication", "high_priority_ddi"]
+}
