@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Dict, Optional
 
 from .eval import load_and_reconcile_case
 from .export import export_bpmh_fhir_bundle
@@ -13,10 +13,10 @@ try:
         patient_id: str
         encounter_id: str = "enc-1"
         transition_type: str = "discharge"
-        baseline_fhir: dict[str, Any] | None = None
-        baseline_note: str | None = None
-        target_fhir: dict[str, Any] | None = None
-        target_note: str | None = None
+        baseline_fhir: Optional[Dict[str, Any]] = None
+        baseline_note: Optional[str] = None
+        target_fhir: Optional[Dict[str, Any]] = None
+        target_note: Optional[str] = None
 
     app = FastAPI(title="MedRecon API", version="0.1.0")
 
