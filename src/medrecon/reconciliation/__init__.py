@@ -4,6 +4,7 @@ from .engine import ReconciliationEngine
 from .safety import (
     DrugDrugInteractionRule,
     HighAlertDiscrepancyRule,
+    OpenFDADrugInteractionRule,
     SafetyEngine,
     SafetyRule,
     TherapeuticDuplicationRule,
@@ -12,6 +13,7 @@ from .safety import (
 __all__ = [
     "DrugDrugInteractionRule",
     "HighAlertDiscrepancyRule",
+    "OpenFDADrugInteractionRule",
     "ReconciliationEngine",
     "SafetyEngine",
     "SafetyRule",

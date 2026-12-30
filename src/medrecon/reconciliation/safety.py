@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from collections import defaultdict
+from pathlib import Path
+from typing import Any, Optional
 
 from ..models import Discrepancy, MedicationStatus, NormalizedMedication, SafetyAlert, Severity
+from ..normalization.external_apis import OpenFDALabelClient
 
 
 class SafetyRule(ABC):
@@ -65,62 +69,100 @@ class TherapeuticDuplicationRule(SafetyRule):
         return alerts
 
 
-_DDI_PAIRS: list[tuple[str, str, Severity, str]] = [
-    (
-        "warfarin",
-        "aspirin",
-        Severity.HIGH,
-        "Concurrent warfarin and aspirin substantially increases major bleeding risk.",
-    ),
-    (
-        "warfarin",
-        "ibuprofen",
-        Severity.HIGH,
-        "Concurrent warfarin and NSAID (ibuprofen) increases GI and systemic bleeding risk.",
-    ),
-    (
-        "warfarin",
-        "naproxen",
-        Severity.HIGH,
-        "Concurrent warfarin and NSAID (naproxen) increases GI and systemic bleeding risk.",
-    ),
-    (
-        "apixaban",
-        "ibuprofen",
-        Severity.HIGH,
-        "Concurrent DOAC (apixaban) and NSAID increases bleeding risk.",
-    ),
-    (
-        "rivaroxaban",
-        "ibuprofen",
-        Severity.HIGH,
-        "Concurrent DOAC (rivaroxaban) and NSAID increases bleeding risk.",
-    ),
-    (
-        "clopidogrel",
-        "omeprazole",
-        Severity.MODERATE,
-        "Omeprazole inhibits CYP2C19 activation of clopidogrel; consider pantoprazole if PPI needed.",
-    ),
-    (
-        "lisinopril",
-        "spironolactone",
-        Severity.MODERATE,
-        "Concurrent ACE inhibitor and MRA increases hyperkalemia risk; monitor serum potassium.",
-    ),
-    (
-        "amiodarone",
-        "digoxin",
-        Severity.HIGH,
-        "Amiodarone increases serum digoxin levels; consider ~50% digoxin dose reduction and monitoring.",
-    ),
-]
+_DEFAULT_DDI_RULES_PATH = Path(__file__).with_name("ddi_rules.json")
 
 
 class DrugDrugInteractionRule(SafetyRule):
-    """Deterministic lookup against curated high-priority drug-drug interactions."""
+    """Deterministic lookup against externalized class-level and ingredient-level DDI rules."""
 
     rule_id = "high_priority_ddi"
+
+    def __init__(self, rules_path: Optional[Path] = None) -> None:
+        path = rules_path or _DEFAULT_DDI_RULES_PATH
+        with path.open("r", encoding="utf-8") as f:
+            data: dict[str, Any] = json.load(f)
+        self.class_interactions: list[dict[str, str]] = data.get("class_interactions", [])
+        self.ingredient_interactions: list[dict[str, str]] = data.get("ingredient_interactions", [])
+
+    def evaluate(
+        self,
+        medications: list[NormalizedMedication],
+        discrepancies: list[Discrepancy],
+    ) -> list[SafetyAlert]:
+        active_by_ing: dict[str, NormalizedMedication] = {}
+        active_by_class: dict[str, list[NormalizedMedication]] = defaultdict(list)
+        for med in medications:
+            if med.raw.status != MedicationStatus.ACTIVE:
+                continue
+            active_by_ing[med.canonical_ingredient] = med
+            if med.concept is not None and med.concept.drug_class and med.concept.drug_class != "unknown":
+                active_by_class[med.concept.drug_class].append(med)
+
+        alerts: list[SafetyAlert] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        alert_idx = 1
+
+        for rule in self.class_interactions:
+            class_a = rule["class_a"]
+            class_b = rule["class_b"]
+            for med_a in active_by_class.get(class_a, []):
+                for med_b in active_by_class.get(class_b, []):
+                    ing_a, ing_b = med_a.canonical_ingredient, med_b.canonical_ingredient
+                    pair_key = (min(ing_a, ing_b), max(ing_a, ing_b))
+                    if pair_key in seen_pairs:
+                        continue
+                    seen_pairs.add(pair_key)
+                    alerts.append(
+                        SafetyAlert(
+                            alert_id=f"ddi-{alert_idx}",
+                            rule_id=self.rule_id,
+                            severity=Severity(rule["severity"]),
+                            title=f"Drug-Drug Interaction: {ing_a} + {ing_b}",
+                            description=rule["description"],
+                            involved_ingredients=[ing_a, ing_b],
+                            evidence=[
+                                f"{med_a.display_name} ({med_a.raw.provenance.source_id})",
+                                f"{med_b.display_name} ({med_b.raw.provenance.source_id})",
+                            ],
+                        )
+                    )
+                    alert_idx += 1
+
+        for rule in self.ingredient_interactions:
+            drug_a = rule["drug_a"]
+            drug_b = rule["drug_b"]
+            if drug_a in active_by_ing and drug_b in active_by_ing:
+                pair_key = (min(drug_a, drug_b), max(drug_a, drug_b))
+                if pair_key in seen_pairs:
+                    continue
+                seen_pairs.add(pair_key)
+                med_a = active_by_ing[drug_a]
+                med_b = active_by_ing[drug_b]
+                alerts.append(
+                    SafetyAlert(
+                        alert_id=f"ddi-{alert_idx}",
+                        rule_id=self.rule_id,
+                        severity=Severity(rule["severity"]),
+                        title=f"Drug-Drug Interaction: {drug_a} + {drug_b}",
+                        description=rule["description"],
+                        involved_ingredients=[drug_a, drug_b],
+                        evidence=[
+                            f"{med_a.display_name} ({med_a.raw.provenance.source_id})",
+                            f"{med_b.display_name} ({med_b.raw.provenance.source_id})",
+                        ],
+                    )
+                )
+                alert_idx += 1
+        return alerts
+
+
+class OpenFDADrugInteractionRule(SafetyRule):
+    """Optional live lookup against OpenFDA drug labels for interactions not in local rules."""
+
+    rule_id = "openfda_label_ddi"
+
+    def __init__(self, client: Optional[OpenFDALabelClient] = None) -> None:
+        self.client = client or OpenFDALabelClient()
 
     def evaluate(
         self,
@@ -132,25 +174,31 @@ class DrugDrugInteractionRule(SafetyRule):
             if med.raw.status == MedicationStatus.ACTIVE:
                 active_by_ing[med.canonical_ingredient] = med
 
+        ingredients = sorted(active_by_ing.keys())
         alerts: list[SafetyAlert] = []
-        for idx, (drug_a, drug_b, severity, message) in enumerate(_DDI_PAIRS, start=1):
-            if drug_a in active_by_ing and drug_b in active_by_ing:
-                med_a = active_by_ing[drug_a]
-                med_b = active_by_ing[drug_b]
+        idx = 1
+        for i, ing_a in enumerate(ingredients):
+            for ing_b in ingredients[i + 1 :]:
+                evidence_msg = self.client.check_pair_interaction(ing_a, ing_b)
+                if not evidence_msg:
+                    continue
+                med_a = active_by_ing[ing_a]
+                med_b = active_by_ing[ing_b]
                 alerts.append(
                     SafetyAlert(
-                        alert_id=f"ddi-{idx}",
+                        alert_id=f"openfda-ddi-{idx}",
                         rule_id=self.rule_id,
-                        severity=severity,
-                        title=f"Drug-Drug Interaction: {drug_a} + {drug_b}",
-                        description=message,
-                        involved_ingredients=[drug_a, drug_b],
+                        severity=Severity.MODERATE,
+                        title=f"FDA Label Interaction Notice: {ing_a} + {ing_b}",
+                        description=evidence_msg,
+                        involved_ingredients=[ing_a, ing_b],
                         evidence=[
                             f"{med_a.display_name} ({med_a.raw.provenance.source_id})",
                             f"{med_b.display_name} ({med_b.raw.provenance.source_id})",
                         ],
                     )
                 )
+                idx += 1
         return alerts
 
 
@@ -188,12 +236,23 @@ class HighAlertDiscrepancyRule(SafetyRule):
 class SafetyEngine:
     """Runs registered clinical safety rules against reconciled medication state."""
 
-    def __init__(self, rules: list[SafetyRule] | None = None) -> None:
-        self.rules: list[SafetyRule] = rules if rules is not None else [
-            TherapeuticDuplicationRule(),
-            DrugDrugInteractionRule(),
-            HighAlertDiscrepancyRule(),
-        ]
+    def __init__(
+        self,
+        rules: Optional[list[SafetyRule]] = None,
+        *,
+        enable_remote_openfda: bool = False,
+        openfda_client: Optional[OpenFDALabelClient] = None,
+    ) -> None:
+        if rules is not None:
+            self.rules: list[SafetyRule] = rules
+        else:
+            self.rules = [
+                TherapeuticDuplicationRule(),
+                DrugDrugInteractionRule(),
+                HighAlertDiscrepancyRule(),
+            ]
+            if enable_remote_openfda:
+                self.rules.append(OpenFDADrugInteractionRule(client=openfda_client))
 
     def run(
         self,
@@ -201,6 +260,13 @@ class SafetyEngine:
         discrepancies: list[Discrepancy],
     ) -> list[SafetyAlert]:
         alerts: list[SafetyAlert] = []
+        seen_ddi_pairs: set[tuple[str, str]] = set()
         for rule in self.rules:
-            alerts.extend(rule.evaluate(target_meds, discrepancies))
+            for alert in rule.evaluate(target_meds, discrepancies):
+                if alert.rule_id in {"high_priority_ddi", "openfda_label_ddi"} and len(alert.involved_ingredients) == 2:
+                    pair = (min(alert.involved_ingredients), max(alert.involved_ingredients))
+                    if pair in seen_ddi_pairs:
+                        continue
+                    seen_ddi_pairs.add(pair)
+                alerts.append(alert)
         return alerts

@@ -1,0 +1,42 @@
+{
+  "class_interactions": [
+    {
+      "class_a": "anticoagulant_vka",
+      "class_b": "nsaid",
+      "severity": "high",
+      "description": "Concurrent vitamin K antagonist and NSAID increases GI and systemic bleeding risk."
+    },
+    {
+      "class_a": "anticoagulant_doac",
+      "class_b": "nsaid",
+      "severity": "high",
+      "description": "Concurrent DOAC and NSAID increases bleeding risk."
+    },
+    {
+      "class_a": "anticoagulant_vka",
+      "class_b": "antiplatelet_cox1",
+      "severity": "high",
+      "description": "Concurrent vitamin K antagonist and antiplatelet substantially increases major bleeding risk."
+    },
+    {
+      "class_a": "ace_inhibitor",
+      "class_b": "mra_diuretic",
+      "severity": "moderate",
+      "description": "Concurrent ACE inhibitor and MRA increases hyperkalemia risk; monitor serum potassium."
+    }
+  ],
+  "ingredient_interactions": [
+    {
+      "drug_a": "clopidogrel",
+      "drug_b": "omeprazole",
+      "severity": "moderate",
+      "description": "Omeprazole inhibits CYP2C19 activation of clopidogrel; consider pantoprazole if PPI needed."
+    },
+    {
+      "drug_a": "amiodarone",
+      "drug_b": "digoxin",
+      "severity": "high",
+      "description": "Amiodarone increases serum digoxin levels; consider ~50% digoxin dose reduction and monitoring."
+    }
+  ]
+}

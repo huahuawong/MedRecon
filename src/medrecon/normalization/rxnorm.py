@@ -1,13 +1,19 @@
 from __future__ import annotations
 
-import json
+import logging
 import re
+import urllib.error
 import urllib.parse
-import urllib.request
-from typing import Optional
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Callable, Optional
 
 from ..models import NormalizedMedication, RawMedicationRecord, RxNormConcept
+from .external_apis import JsonDiskCache, fetch_json
 from .sig_parser import parse_sig
+
+_LOGGER = logging.getLogger(__name__)
+_NETWORK_ERRORS = (OSError, urllib.error.URLError, ValueError, KeyError, TypeError)
 
 _CLEAN_RE = re.compile(r"[^a-z0-9\s]+")
 _STRIP_STRENGTH_RE = re.compile(
@@ -316,20 +322,61 @@ _CATALOG: list[tuple[list[str], RxNormConcept]] = [
 ]
 
 
+_RXCLASS_TO_DRUG_CLASS: list[tuple[str, str]] = [
+    ("proton pump inhibitor", "ppi"),
+    ("hmg coa reductase", "statin"),
+    ("hmg-coa reductase", "statin"),
+    ("beta blocking", "beta_blocker"),
+    ("beta-adrenergic blocker", "beta_blocker"),
+    ("ace inhibitor", "ace_inhibitor"),
+    ("angiotensin converting enzyme", "ace_inhibitor"),
+    ("angiotensin ii receptor", "arb"),
+    ("angiotensin 2 receptor", "arb"),
+    ("nonsteroidal anti-inflammatory", "nsaid"),
+    ("antiinflammatory and antirheumatic products, non-steroids", "nsaid"),
+    ("loop diuretic", "loop_diuretic"),
+    ("high-ceiling diuretic", "loop_diuretic"),
+    ("aldosterone antagonist", "mra_diuretic"),
+    ("vitamin k antagonist", "anticoagulant_vka"),
+    ("direct factor xa inhibitor", "anticoagulant_doac"),
+    ("direct thrombin inhibitor", "anticoagulant_doac"),
+    ("platelet aggregation inhibitor", "antiplatelet_p2y12"),
+    ("selective serotonin reuptake", "ssri"),
+]
+
+
+def _map_rxclass_name(class_name: str) -> tuple[str, bool]:
+    """Map an RxClass name to MedRecon's canonical taxonomy, returning (drug_class, is_canonical)."""
+    lowered = class_name.lower()
+    for needle, mapped in _RXCLASS_TO_DRUG_CLASS:
+        if needle in lowered:
+            return mapped, True
+    slug = re.sub(r"[^a-z0-9]+", "_", lowered).strip("_")
+    return (slug, False) if slug else ("unknown", False)
+
+
 class RxNormResolver:
     """Resolves medication names/RxCUIs to canonical RxNormConcept objects.
 
-    Uses a deterministic local dictionary first, with optional live NLM RxNav API lookup.
+    Uses a deterministic local dictionary first, with optional live NLM RxNav + RxClass API lookup.
     """
 
     RXNAV_BASE = "https://rxnav.nlm.nih.gov/REST"
 
-    def __init__(self, *, enable_remote: bool = False, timeout_s: float = 3.0) -> None:
+    def __init__(
+        self,
+        *,
+        enable_remote: bool = False,
+        timeout_s: float = 3.0,
+        cache_path: Optional[Path] = None,
+        http_get: Optional[Callable[[str, float], dict[str, Any]]] = None,
+    ) -> None:
         self.enable_remote = enable_remote
         self.timeout_s = timeout_s
+        self._http_get = http_get or fetch_json
         self._by_rxcui: dict[str, RxNormConcept] = {}
         self._by_alias: list[tuple[str, RxNormConcept]] = []
-        self._remote_cache: dict[str, Optional[RxNormConcept]] = {}
+        self._remote_cache = JsonDiskCache(cache_path)
 
         for aliases, concept in _CATALOG:
             self._by_rxcui[concept.rxcui] = concept
@@ -377,26 +424,72 @@ class RxNormResolver:
 
     def _lookup_rxnav(self, drug_name: str) -> Optional[RxNormConcept]:
         if drug_name in self._remote_cache:
-            return self._remote_cache[drug_name]
+            cached = self._remote_cache.get(drug_name)
+            return RxNormConcept(**cached) if cached is not None else None
         try:
             query = urllib.parse.urlencode({"name": drug_name})
             url = f"{self.RXNAV_BASE}/rxcui.json?{query}"
-            with urllib.request.urlopen(url, timeout=self.timeout_s) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data = self._http_get(url, self.timeout_s)
             ids = (data.get("idGroup") or {}).get("rxnormId") or []
             if not ids:
-                self._remote_cache[drug_name] = None
+                self._remote_cache.set(drug_name, None)
                 return None
             rxcui = str(ids[0])
+            ingredient, ingredient_rxcui = self._lookup_rxnav_ingredient(rxcui, fallback=drug_name)
+            drug_class, atc_code = self._lookup_rxclass(ingredient_rxcui)
+
             concept = RxNormConcept(
                 rxcui=rxcui,
                 name=drug_name.title(),
-                ingredient=drug_name.lower(),
-                ingredient_rxcui=rxcui,
-                drug_class="unknown",
+                ingredient=ingredient,
+                ingredient_rxcui=ingredient_rxcui,
+                drug_class=drug_class,
+                atc_code=atc_code,
             )
-            self._remote_cache[drug_name] = concept
+            self._remote_cache.set(drug_name, asdict(concept))
             return concept
-        except Exception:
-            self._remote_cache[drug_name] = None
+        except _NETWORK_ERRORS as exc:
+            _LOGGER.debug("RxNav lookup failed for %s: %s", drug_name, exc)
+            self._remote_cache.set(drug_name, None)
             return None
+
+    def _lookup_rxnav_ingredient(self, rxcui: str, *, fallback: str) -> tuple[str, str]:
+        try:
+            url = f"{self.RXNAV_BASE}/rxcui/{rxcui}/related.json?tty=IN"
+            data = self._http_get(url, self.timeout_s)
+            groups = (data.get("relatedGroup") or {}).get("conceptGroup") or []
+            for group in groups:
+                props = group.get("conceptProperties") or []
+                if props:
+                    return str(props[0]["name"]).lower(), str(props[0]["rxcui"])
+        except _NETWORK_ERRORS as exc:
+            _LOGGER.debug("RxNav ingredient lookup failed for %s: %s", rxcui, exc)
+        return fallback.lower(), rxcui
+
+    def _lookup_rxclass(self, rxcui: str) -> tuple[str, Optional[str]]:
+        try:
+            url = f"{self.RXNAV_BASE}/rxclass/class/byRxcui.json?rxcui={rxcui}"
+            data = self._http_get(url, self.timeout_s)
+            infos = (data.get("rxclassDrugInfoList") or {}).get("rxclassDrugInfo") or []
+            atc_code: Optional[str] = None
+            preferred_class: Optional[str] = None
+            preferred_is_canonical = False
+            for info in infos:
+                item = info.get("rxclassMinConceptItem") or {}
+                class_type = str(item.get("classType") or "").upper()
+                class_name = str(item.get("className") or "")
+                class_id = str(item.get("classId") or "")
+                if class_type == "ATC1-4" and class_id and atc_code is None:
+                    atc_code = class_id
+                if class_name:
+                    mapped, is_canonical = _map_rxclass_name(class_name)
+                    if mapped != "unknown":
+                        if is_canonical and (not preferred_is_canonical or class_type == "EPC"):
+                            preferred_class = mapped
+                            preferred_is_canonical = True
+                        elif not preferred_is_canonical and preferred_class is None:
+                            preferred_class = mapped
+            return preferred_class or "unknown", atc_code
+        except _NETWORK_ERRORS as exc:
+            _LOGGER.debug("RxClass lookup failed for %s: %s", rxcui, exc)
+            return "unknown", None

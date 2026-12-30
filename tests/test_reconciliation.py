@@ -90,6 +90,17 @@ class TestReconciliationEngine(unittest.TestCase):
         self.assertEqual(report.discrepancies[0].discrepancy_type, DiscrepancyType.STATUS_CONFLICT)
         self.assertEqual(report.discrepancies[0].severity, Severity.HIGH)
 
+    def test_class_level_ddi_rule_covers_unlisted_doac_nsaid_pair(self) -> None:
+        records = [
+            _rec("t1", SourceRole.TARGET, "Rivaroxaban", "20 mg PO QD"),
+            _rec("t2", SourceRole.TARGET, "Naproxen", "500 mg PO BID"),
+        ]
+        report = self.engine.reconcile(records, patient_id="pt-test")
+        ddi_alerts = [a for a in report.safety_alerts if a.rule_id == "high_priority_ddi"]
+        self.assertEqual(len(ddi_alerts), 1)
+        self.assertEqual(ddi_alerts[0].severity, Severity.HIGH)
+        self.assertEqual(set(ddi_alerts[0].involved_ingredients), {"rivaroxaban", "naproxen"})
+
 
 if __name__ == "__main__":
     unittest.main()
